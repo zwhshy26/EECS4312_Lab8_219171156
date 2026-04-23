@@ -18,72 +18,42 @@ def in_window(win: TimeWindow, t: time) -> bool:
     return win.start <= t < win.end
 
 
-# ---------- Strong Assertion Utility ----------
+# ---------- Unified Validator ----------
 
-def assert_slots_valid(
-    slots,
-    day,
-    working_hours,
-    busy_intervals,
-    duration,
-    n,
-    buffer,
-    candidate_window,
-):
-    """
-    Unified validator for all constraints.
-    """
-
-    # ---------------- Basic properties ----------------
+def assert_slots_valid(slots, day, working_hours, busy_intervals, duration, n, buffer, candidate_window):
     assert isinstance(slots, list)
     assert len(slots) <= n
 
-    # deterministic ordering
+    # AC1 / C1: deterministic ordering
     assert slots == sorted(slots, key=lambda s: s.start_time)
 
     wh_end = combine(day, working_hours.end)
 
-    # ---------------- Slot-level checks ----------------
     for s in slots:
-        # must start in working window
-        assert in_window(working_hours, s.start_time)
-
-        if candidate_window:
-            assert in_window(candidate_window, s.start_time)
-
         start_dt = combine(day, s.start_time)
         end_dt = start_dt + duration
 
-        # must fully fit in working hours
+        # must be within working hours
+        assert in_window(working_hours, s.start_time)
         assert end_dt <= wh_end
 
         if candidate_window:
+            assert in_window(candidate_window, s.start_time)
             assert end_dt <= combine(day, candidate_window.end)
 
-    # ---------------- Collision checks ----------------
-    for s in slots:
-        start_dt = combine(day, s.start_time)
-        end_dt = start_dt + duration
-
+        # no overlap with buffered busy intervals
         for b in busy_intervals:
             b_start = combine(day, b.start) - buffer
             b_end = combine(day, b.end) + buffer
-
             assert not overlaps(start_dt, end_dt, b_start, b_end)
 
 
 # ==================================================
-# TEST CASES
+# TEST 1: Basic availability
+# Covers: C1, C3, AC1
 # ==================================================
-
-# --------------------------------------------------
-# Test 1: Empty schedule baseline
-# Covers:
-# - Req #1, #3, #6
-# - Acceptance #1
-# --------------------------------------------------
-def test_basic_no_busy():
-    day = date(2026, 2, 24)
+def test_basic_slots_generated():
+    day = date(2026, 4, 23)
     working = TimeWindow(time(9, 0), time(12, 0))
     busy = []
     duration = timedelta(minutes=30)
@@ -92,17 +62,14 @@ def test_basic_no_busy():
 
     assert_slots_valid(out, day, working, busy, duration, 5, timedelta(0), None)
     assert len(out) > 0
-    assert out[0].start_time >= time(9, 0)
 
 
-# --------------------------------------------------
-# Test 2: Determinism
-# Covers:
-# - Req #8
-# - Acceptance #7
-# --------------------------------------------------
+# ==================================================
+# TEST 2: Determinism (same input → same output)
+# Covers: C4, AC1
+# ==================================================
 def test_deterministic_output():
-    day = date(2026, 2, 24)
+    day = date(2026, 4, 23)
     working = TimeWindow(time(9, 0), time(17, 0))
 
     busy = [
@@ -118,14 +85,12 @@ def test_deterministic_output():
     assert [s.start_time for s in out1] == [s.start_time for s in out2]
 
 
-# --------------------------------------------------
-# Test 3: Overlapping + unsorted intervals
-# Covers:
-# - Constraint #5
-# - Edge Case #2
-# --------------------------------------------------
+# ==================================================
+# TEST 3: Overlapping + unsorted intervals
+# Covers: C2, EC2
+# ==================================================
 def test_overlapping_busy_intervals():
-    day = date(2026, 2, 24)
+    day = date(2026, 4, 23)
     working = TimeWindow(time(9, 0), time(12, 0))
 
     busy = [
@@ -141,14 +106,12 @@ def test_overlapping_busy_intervals():
     assert_slots_valid(out, day, working, busy, duration, 8, timedelta(0), None)
 
 
-# --------------------------------------------------
-# Test 4: Candidate window enforcement
-# Covers:
-# - Req #5
-# - Constraint #6
-# --------------------------------------------------
-def test_candidate_window():
-    day = date(2026, 2, 24)
+# ==================================================
+# TEST 4: Candidate window restriction
+# Covers: C5, AC5
+# ==================================================
+def test_candidate_window_restriction():
+    day = date(2026, 4, 23)
 
     working = TimeWindow(time(9, 0), time(17, 0))
     candidate = TimeWindow(time(13, 0), time(15, 0))
@@ -171,13 +134,12 @@ def test_candidate_window():
         assert candidate.start <= s.start_time < candidate.end
 
 
-# --------------------------------------------------
-# Test 5: Buffer reduces availability
-# Covers:
-# - Edge Case #4
-# --------------------------------------------------
-def test_buffer_effect():
-    day = date(2026, 2, 24)
+# ==================================================
+# TEST 5: Buffer reduces availability
+# Covers: C2, EC4
+# ==================================================
+def test_buffer_reduces_slots():
+    day = date(2026, 4, 23)
     working = TimeWindow(time(9, 0), time(11, 0))
 
     busy = [
@@ -200,23 +162,18 @@ def test_buffer_effect():
     assert_slots_valid(no_buffer, day, working, busy, duration, 10, timedelta(0), None)
     assert_slots_valid(with_buffer, day, working, busy, duration, 10, timedelta(minutes=5), None)
 
-    # buffer should never increase availability
     assert len(with_buffer) <= len(no_buffer)
 
 
-# --------------------------------------------------
-# Test 6: No availability
-# Covers:
-# - Acceptance #5
-# --------------------------------------------------
-def test_no_available_slots():
-    day = date(2026, 2, 24)
+# ==================================================
+# TEST 6: No availability (fully blocked)
+# Covers: AC8, EC5
+# ==================================================
+def test_no_slots_due_to_full_block():
+    day = date(2026, 4, 23)
     working = TimeWindow(time(9, 0), time(10, 0))
 
-    busy = [
-        BusyInterval(time(9, 0), time(10, 0))
-    ]
-
+    busy = [BusyInterval(time(9, 0), time(10, 0))]
     duration = timedelta(minutes=15)
 
     out = suggest_slots(day, working, busy, duration, n=5)
@@ -224,18 +181,42 @@ def test_no_available_slots():
     assert out == []
 
 
-# --------------------------------------------------
-# Test 7: Duration too large
-# Covers:
-# - Edge Case #6
-# --------------------------------------------------
+# ==================================================
+# TEST 7: Duration too large for any slot
+# Covers: EC1
+# ==================================================
 def test_duration_too_large():
-    day = date(2026, 2, 24)
+    day = date(2026, 4, 23)
     working = TimeWindow(time(9, 0), time(10, 0))
 
     busy = []
     duration = timedelta(minutes=120)
 
     out = suggest_slots(day, working, busy, duration, n=5)
+
+    assert out == []
+
+
+# ==================================================
+# TEST 8 (NEW EDGE CASE): Candidate window eliminates all slots
+# Covers: C5, AC7, EC3
+# ==================================================
+def test_candidate_window_eliminates_all_slots():
+    day = date(2026, 4, 23)
+
+    working = TimeWindow(time(9, 0), time(17, 0))
+    candidate = TimeWindow(time(12, 0), time(12, 10))  # too small
+
+    busy = []
+    duration = timedelta(minutes=30)
+
+    out = suggest_slots(
+        day,
+        working,
+        busy,
+        duration,
+        n=5,
+        candidate_window=candidate
+    )
 
     assert out == []
