@@ -1,90 +1,28 @@
-## Student Name:
-## Student ID:
-
-"""
-Task A: Appointment Timeslot Recommender (Stub)
-
-In this lab, you will design and implement an Appointment Slot Recommender using an LLM assistant
-as your primary programming collaborator.
-
-You are asked to implement a Python module that recommends available meeting slots within a
-defined working window.
-
-The system must:
-  • Accept working hours (start and end time).
-  • Accept a list of existing busy intervals.
-  • Accept a required meeting duration.
-  • Accept an optional buffer time between meetings.
-  • Optionally restrict suggestions to a candidate time window.
-  • Return chronologically ordered appointment slots that satisfy all constraints.
-
-The system must ensure that:
-  • Suggested slots fall within working hours.
-  • Suggested slots do not overlap busy intervals.
-  • Buffer time is respected when evaluating availability.
-  • Output ordering is deterministic under identical inputs.
-
-The module must preserve the following invariants:
-  • Returned slots must be at least as long as the required duration.
-  • No returned slot may violate buffer constraints.
-  • The returned list must reflect the current system state.
-
-The system must correctly handle non-trivial scenarios such as:
-  • Adjacent busy intervals.
-  • Very small gaps between meetings.
-  • Buffers eliminating otherwise valid availability.
-  • Overlapping or unsorted busy intervals.
-  • A meeting duration longer than any available gap.
-  • No availability within the working window.
-
-Output:
-  The output consists of the next N valid appointment suggestions in chronological order.
-  Behavior must be deterministic under ties (if any).
-
-See the lab handout for full requirements.
-"""
+## Student Name: Wenhao Zhu
+## Student ID: 219171156
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, time
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 
 # ---------------- Data Models ----------------
 
 @dataclass(frozen=True)
 class TimeWindow:
-    """
-    A daily time window.
-    Assumption (unless stated otherwise in handout): non-wrapping window where start < end.
-    """
     start: time
     end: time
 
 
 @dataclass(frozen=True)
 class BusyInterval:
-    """
-    A busy interval on the given day.
-    Invariant: start < end
-    """
     start: time
     end: time
 
 
 @dataclass(frozen=True)
 class Slot:
-    """
-    A recommended appointment slot.
-
-    start_time is a time-of-day within the working window.
-    Deterministic ordering: sort by start_time ascending.
-    """
     start_time: time
-
-
-class InfeasibleSchedule(Exception):
-    """Raised when no valid slots can be produced (if required by handout)."""
-    pass
 
 
 # ---------------- Core Function ----------------
@@ -98,31 +36,81 @@ def suggest_slots(
     buffer: timedelta = timedelta(0),
     candidate_window: Optional[TimeWindow] = None
 ) -> List[Slot]:
-    """
-    Suggest up to the next n valid appointment slots (start times) for the given day.
 
-    Args:
-        day: the calendar day for which to suggest slots.
-        working_hours: the allowed working window for meetings (start < end).
-        busy_intervals: list of busy time intervals (may be overlapping / unsorted).
-        duration: required meeting length (must be > 0).
-        n: maximum number of slot suggestions to return (n >= 0).
-        buffer: optional buffer time required between meetings (buffer >= 0).
-        candidate_window: optional extra restriction on suggestions (must lie within this window too).
+    if n <= 0 or duration <= timedelta(0):
+        return []
 
-    Returns:
-        A list of Slot objects, sorted by start_time ascending, deterministic under identical inputs.
-        If no suitable time slots are available, return an empty list.
+    def to_dt(t: time) -> datetime:
+        return datetime.combine(day, t)
 
-    Notes:
-        - Suggested slots must fall within working_hours (and candidate_window if provided).
-        - Suggested slots must not overlap busy_intervals, considering buffer time.
-        - You are free to choose internal representation; inputs use time-of-day.
-        - See lab handout for required slot granularity (e.g., 5-min/15-min steps), if any.
-    """
+    # ---------- Step 1: Effective working window ----------
+    start = to_dt(working_hours.start)
+    end = to_dt(working_hours.end)
 
-    ##################################################################
-    # TODO: Implement as per lab handout requirements and constraints.
-    ##################################################################
-    
-    raise NotImplementedError("suggest_slots has not been implemented yet")
+    if candidate_window:
+        c_start = to_dt(candidate_window.start)
+        c_end = to_dt(candidate_window.end)
+
+        start = max(start, c_start)
+        end = min(end, c_end)
+
+        if start >= end:
+            return []
+
+    # ---------- Step 2: Normalize busy intervals ----------
+    intervals = []
+
+    for b in busy_intervals:
+        if b.start >= b.end:
+            continue
+
+        s = to_dt(b.start) - buffer
+        e = to_dt(b.end) + buffer
+
+        s = max(s, start)
+        e = min(e, end)
+
+        if s < e:
+            intervals.append((s, e))
+
+    # ---------- Step 3: Merge intervals ----------
+    intervals.sort()
+    merged = []
+
+    for s, e in intervals:
+        if not merged:
+            merged.append([s, e])
+        else:
+            ps, pe = merged[-1]
+            if s <= pe:  # overlap or adjacent
+                merged[-1][1] = max(pe, e)
+            else:
+                merged.append([s, e])
+
+    # ---------- Step 4: Build free gaps ----------
+    free = []
+    prev = start
+
+    for s, e in merged:
+        if prev < s:
+            free.append((prev, s))
+        prev = max(prev, e)
+
+    if prev < end:
+        free.append((prev, end))
+
+    # ---------- Step 5: Generate slots ----------
+    result: List[Slot] = []
+
+    for gs, ge in free:
+        cur = gs
+
+        while cur + duration <= ge:
+            result.append(Slot(start_time=cur.time()))
+
+            if len(result) == n:
+                return result
+
+            cur += timedelta(minutes=1)
+
+    return result
